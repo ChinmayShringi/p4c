@@ -14,6 +14,7 @@
 #include "dpdkHelpers.h"
 #include "dpdkUtils.h"
 #include "frontends/common/resolveReferences/referenceMap.h"
+#include "frontends/p4/alias.h"
 #include "frontends/p4/coreLibrary.h"
 #include "frontends/p4/externInstance.h"
 #include "frontends/p4/tableApply.h"
@@ -2833,6 +2834,20 @@ const IR::Node *ElimHeaderCopy::preorder(IR::AssignmentStatement *as) {
                              new IR::Type_Method(IR::Type_Void::get(), new IR::ParameterList(),
                                                  IR::Type_Header::setValid));
             components.push_back(new IR::MethodCallStatement(mc->srcInfo, mc));
+            if (auto literal = as->right->to<IR::StructExpression>()) {
+                if (P4::ReadsWrites().mayAlias(as->left, literal, getContext())) {
+                    ::P4::error(ErrorType::ERR_UNSUPPORTED_ON_TARGET,
+                                "%1%: a header literal cannot read the header it is assigned to",
+                                as);
+                    return as;
+                }
+                // A header literal is always valid, so copy its fields without testing validity.
+                for (auto field : literal->components) {
+                    components.push_back(new IR::AssignmentStatement(
+                        as->srcInfo, new IR::Member(as->left, field->name), field->expression));
+                }
+                return new IR::BlockStatement(as->srcInfo, components);
+            }
             auto ifTrue = components;
             components.clear();
             auto method1 =
